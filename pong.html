@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Pong</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; font-family: monospace; }
+    canvas { border: 2px solid #fff; }
+    #info { color: #aaa; margin-top: 10px; font-size: 14px; text-align: center; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" width="800" height="500"></canvas>
+  <div id="info"></div>
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    const W = canvas.width, H = canvas.height;
+    const PADDLE_W = 12, PADDLE_H = 80, PADDLE_SPEED = 5;
+    const BALL_SIZE = 10, BALL_SPEED = 5;
+
+    // screens: 'menu' | 'playing' | 'paused'
+    let screen = 'menu';
+    let mode = '1p';           // '1p' | '2p'
+    let difficulty = 'medium'; // 'easy' | 'medium' | 'hard'
+    let menuSel = 0;           // 0=1P, 1=2P
+
+    const AI_SPEED   = { easy: 2.2, medium: 3.8, hard: 5.8 };
+    const AI_PREDICT = { easy: 0.3, medium: 0.65, hard: 0.95 };
+    const AI_ERROR   = { easy: 30,  medium: 14,   hard: 4   };
+
+    const state = {
+      score: [0, 0],
+      left:  { y: H / 2 - PADDLE_H / 2 },
+      right: { y: H / 2 - PADDLE_H / 2 },
+      ball:  { x: W / 2, y: H / 2, dx: BALL_SPEED, dy: BALL_SPEED * 0.7 },
+    };
+
+    let aiError = 0;
+
+    const keys = {};
+    document.addEventListener('keydown', e => {
+      keys[e.code] = true;
+
+      if (screen === 'menu') {
+        if (e.code === 'ArrowLeft'  || e.code === 'ArrowUp')   menuSel = 0;
+        if (e.code === 'ArrowRight' || e.code === 'ArrowDown') menuSel = 1;
+        if (e.code === 'KeyE') difficulty = 'easy';
+        if (e.code === 'KeyM') difficulty = 'medium';
+        if (e.code === 'KeyH') difficulty = 'hard';
+        if (e.code === 'Digit1' || e.code === 'Numpad1') { mode = '1p'; startGame(); }
+        if (e.code === 'Digit2' || e.code === 'Numpad2') { mode = '2p'; startGame(); }
+        if (e.code === 'Enter' || e.code === 'Space') {
+          mode = menuSel === 0 ? '1p' : '2p';
+          startGame();
+        }
+        e.preventDefault();
+        return;
+      }
+
+      if (e.code === 'Space')  { screen = screen === 'playing' ? 'paused' : 'playing'; e.preventDefault(); }
+      if (e.code === 'Escape') { screen = 'menu'; e.preventDefault(); }
+    });
+    document.addEventListener('keyup', e => keys[e.code] = false);
+
+    function startGame() {
+      state.score = [0, 0];
+      state.left.y  = H / 2 - PADDLE_H / 2;
+      state.right.y = H / 2 - PADDLE_H / 2;
+      resetBall(1);
+      screen = 'playing';
+    }
+
+    function resetBall(dir = 1) {
+      state.ball.x = W / 2;
+      state.ball.y = H / 2;
+      const angle = Math.random() * 0.5 - 0.25;
+      state.ball.dx = dir * BALL_SPEED * Math.cos(angle);
+      state.ball.dy = BALL_SPEED * Math.sin(angle) + (Math.random() - 0.5) * 2;
+      aiError = (Math.random() * 2 - 1) * AI_ERROR[difficulty];
+    }
+
+    // Simulate ball trajectory to predict Y at the right paddle
+    function predictBallY() {
+      let { x, y, dx, dy } = state.ball;
+      if (dx <= 0) return state.right.y + PADDLE_H / 2; // moving away — hold
+      const targetX = W - 20 - PADDLE_W;
+      for (let i = 0; i < 1200 && x < targetX; i++) {
+        x += dx; y += dy;
+        if (y < BALL_SIZE / 2)       { y = BALL_SIZE / 2;       dy *= -1; }
+        if (y > H - BALL_SIZE / 2)   { y = H - BALL_SIZE / 2;   dy *= -1; }
+      }
+      return y;
+    }
+
+    function updateAI() {
+      const predict = AI_PREDICT[difficulty];
+      const speed   = AI_SPEED[difficulty];
+      const raw     = state.ball.y;
+      const pred    = predictBallY();
+      const targetY = raw + (pred - raw) * predict + aiError;
+      const mid     = state.right.y + PADDLE_H / 2;
+      const diff    = targetY - mid;
+      if (Math.abs(diff) > 2)
+        state.right.y += Math.sign(diff) * Math.min(speed, Math.abs(diff));
+      state.right.y = Math.max(0, Math.min(H - PADDLE_H, state.right.y));
+    }
+
+    function update() {
+      if (screen !== 'playing') return;
+
+      // Left paddle: W/S in both modes
+      if (keys['KeyW']) state.left.y -= PADDLE_SPEED;
+      if (keys['KeyS']) state.left.y += PADDLE_SPEED;
+      state.left.y = Math.max(0, Math.min(H - PADDLE_H, state.left.y));
+
+      // Right paddle: AI in 1p, arrow keys in 2p
+      if (mode === '1p') {
+        updateAI();
+      } else {
+        if (keys['ArrowUp'])   state.right.y -= PADDLE_SPEED;
+        if (keys['ArrowDown']) state.right.y += PADDLE_SPEED;
+        state.right.y = Math.max(0, Math.min(H - PADDLE_H, state.right.y));
+      }
+
+      // Move ball
+      state.ball.x += state.ball.dx;
+      state.ball.y += state.ball.dy;
+
+      // Wall bounces
+      if (state.ball.y - BALL_SIZE / 2 <= 0)  { state.ball.y = BALL_SIZE / 2;     state.ball.dy *= -1; }
+      if (state.ball.y + BALL_SIZE / 2 >= H)  { state.ball.y = H - BALL_SIZE / 2; state.ball.dy *= -1; }
+
+      // Left paddle collision
+      const lx = 20 + PADDLE_W;
+      if (state.ball.dx < 0 &&
+          state.ball.x - BALL_SIZE / 2 <= lx &&
+          state.ball.x - BALL_SIZE / 2 >= lx - PADDLE_W - Math.abs(state.ball.dx) &&
+          state.ball.y >= state.left.y && state.ball.y <= state.left.y + PADDLE_H) {
+        state.ball.x = lx + BALL_SIZE / 2;
+        const hit   = (state.ball.y - (state.left.y + PADDLE_H / 2)) / (PADDLE_H / 2);
+        const ang   = hit * (Math.PI / 4);
+        const spd   = Math.min(Math.hypot(state.ball.dx, state.ball.dy) + 0.3, 14);
+        state.ball.dx =  spd * Math.cos(ang);
+        state.ball.dy =  spd * Math.sin(ang);
+      }
+
+      // Right paddle collision
+      const rx = W - 20 - PADDLE_W;
+      if (state.ball.dx > 0 &&
+          state.ball.x + BALL_SIZE / 2 >= rx &&
+          state.ball.x + BALL_SIZE / 2 <= rx + PADDLE_W + Math.abs(state.ball.dx) &&
+          state.ball.y >= state.right.y && state.ball.y <= state.right.y + PADDLE_H) {
+        state.ball.x = rx - BALL_SIZE / 2;
+        const hit   = (state.ball.y - (state.right.y + PADDLE_H / 2)) / (PADDLE_H / 2);
+        const ang   = hit * (Math.PI / 4);
+        const spd   = Math.min(Math.hypot(state.ball.dx, state.ball.dy) + 0.3, 14);
+        state.ball.dx = -spd * Math.cos(ang);
+        state.ball.dy =  spd * Math.sin(ang);
+      }
+
+      // Scoring
+      if (state.ball.x < 0)  { state.score[1]++; resetBall( 1); }
+      if (state.ball.x > W)  { state.score[0]++; resetBall(-1); }
+    }
+
+    function drawMenu() {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = '#fff';
+      ctx.font = '56px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('PONG', W / 2, 105);
+
+      // Mode selector
+      const labels = ['1 PLAYER', '2 PLAYERS'];
+      labels.forEach((label, i) => {
+        const sel = menuSel === i;
+        ctx.fillStyle = sel ? '#fff' : '#444';
+        ctx.font = sel ? 'bold 22px monospace' : '20px monospace';
+        const x = W / 2 + (i === 0 ? -140 : 140);
+        ctx.fillText((sel ? '[ ' : '  ') + label + (sel ? ' ]' : '  '), x, 190);
+      });
+
+      // Difficulty row
+      ctx.font = '14px monospace';
+      ctx.fillStyle = '#666';
+      ctx.fillText('— DIFFICULTY —', W / 2, 255);
+
+      const diffs = ['easy', 'medium', 'hard'];
+      diffs.forEach((d, i) => {
+        const sel = difficulty === d;
+        ctx.fillStyle = sel ? '#fff' : '#444';
+        ctx.font = sel ? 'bold 18px monospace' : '16px monospace';
+        ctx.fillText((sel ? '[ ' : '  ') + d.toUpperCase() + (sel ? ' ]' : '  '), W / 2 + (i - 1) * 155, 285);
+      });
+
+      ctx.font = '13px monospace';
+      ctx.fillStyle = '#555';
+      ctx.fillText('E = Easy   M = Medium   H = Hard', W / 2, 315);
+
+      ctx.font = '18px monospace';
+      ctx.fillStyle = '#aaa';
+      ctx.fillText('ENTER or SPACE to start', W / 2, 385);
+      ctx.font = '13px monospace';
+      ctx.fillStyle = '#555';
+      ctx.fillText('1 / 2 — quick start', W / 2, 412);
+    }
+
+    function draw() {
+      if (screen === 'menu') { drawMenu(); return; }
+
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, W, H);
+
+      // Center line
+      ctx.setLineDash([10, 10]);
+      ctx.strokeStyle = '#333';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(W / 2, 0);
+      ctx.lineTo(W / 2, H);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Scores
+      ctx.fillStyle = '#fff';
+      ctx.font = '48px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(state.score[0], W / 2 - 80, 60);
+      ctx.fillText(state.score[1], W / 2 + 80, 60);
+
+      // Labels
+      ctx.font = '12px monospace';
+      ctx.fillStyle = '#555';
+      ctx.fillText('YOU', W / 2 - 80, 78);
+      ctx.fillText(mode === '1p' ? `CPU (${difficulty})` : 'P2', W / 2 + 80, 78);
+
+      // Paddles
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(20,              state.left.y,  PADDLE_W, PADDLE_H);
+      ctx.fillRect(W - 20 - PADDLE_W, state.right.y, PADDLE_W, PADDLE_H);
+
+      // Ball
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(state.ball.x - BALL_SIZE / 2, state.ball.y - BALL_SIZE / 2, BALL_SIZE, BALL_SIZE);
+
+      // Pause overlay
+      if (screen === 'paused') {
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = '#fff';
+        ctx.font = '36px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('PAUSED', W / 2, H / 2 - 15);
+        ctx.font = '15px monospace';
+        ctx.fillStyle = '#888';
+        ctx.fillText('SPACE to resume  |  ESC for menu', W / 2, H / 2 + 22);
+      }
+    }
+
+    function updateInfo() {
+      const el = document.getElementById('info');
+      if (screen === 'menu') {
+        el.textContent = '';
+      } else if (mode === '1p') {
+        el.textContent = 'W/S — Move  |  SPACE — Pause  |  ESC — Menu';
+      } else {
+        el.textContent = 'W/S — Left paddle  |  ↑/↓ — Right paddle  |  SPACE — Pause  |  ESC — Menu';
+      }
+    }
+
+    function loop() {
+      update();
+      draw();
+      updateInfo();
+      requestAnimationFrame(loop);
+    }
+
+    loop();
+  </script>
+</body>
+</html>
